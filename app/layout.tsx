@@ -1,3 +1,4 @@
+import { Analytics } from "@vercel/analytics/next";
 import type { Metadata, Viewport } from "next";
 import { Archivo, JetBrains_Mono } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
@@ -15,11 +16,11 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: copy.meta.title,
   description: copy.meta.description,
-  applicationName: copy.meta.title,
+  applicationName: copy.meta.name,
   alternates: { canonical: "/" },
   openGraph: {
     type: "website",
-    siteName: copy.meta.title,
+    siteName: copy.meta.name,
     title: copy.meta.title,
     description: copy.meta.description,
     url: "/",
@@ -39,6 +40,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-dvh">
         <TooltipProvider delayDuration={150}>{children}</TooltipProvider>
         <Toaster />
+        {/* Page views only: no cookies, nothing that identifies a visitor. */}
+        <Analytics />
       </body>
     </html>
   );
