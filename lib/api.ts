@@ -19,12 +19,13 @@ const STATUS: Record<ErrorKey, number> = {
 };
 
 /** An error response. Pass the session when there is one, so the client can resync to it. */
-export function fail(key: ErrorKey, session?: SessionState) {
+export function fail(key: ErrorKey, session?: SessionState, extra?: Record<string, unknown>) {
   return Response.json(
     {
       error: key,
       message: copy.errors[key],
       ...(session ? { view: toView(session, Date.now()) } : {}),
+      ...extra,
     },
     { status: STATUS[key] },
   );
@@ -39,11 +40,4 @@ export function failMutation(r: Extract<MutateResult, { ok: false }>) {
   return fail("stale", r.session);
 }
 
-export function clientIp(req: Request): string {
-  // On Vercel these are set by the platform, not passed through from the client.
-  return (
-    req.headers.get("x-real-ip") ??
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    "unknown"
-  );
-}
+export { clientIp } from "./client-ip";

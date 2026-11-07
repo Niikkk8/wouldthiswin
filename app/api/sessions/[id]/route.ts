@@ -11,15 +11,21 @@ import {
   toView,
   type SessionState,
 } from "@/lib/session";
-import { mutate, ownerHash, type MutateResult } from "@/lib/session-store";
-import { standInPanel, standInScore } from "@/lib/stand-in";
+import { runSessionScan } from "@/lib/run-scan";
+import { scoreAnswer } from "@/lib/answer-score";
+import { addUsage, mutate, ownerHash, type MutateResult } from "@/lib/session-store";
+import { standInPanel } from "@/lib/stand-in";
+
+// The scan: GitHub (~5s), demo check in parallel, up to two model calls.
+export const maxDuration = 60;
 
 const Question = z.number().int().min(0).max(QUESTION_COUNT - 1);
 
 const Body = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("scan") }),
   z.object({ action: z.literal("advance"), from: z.enum(ACTS) }),
   z.object({ action: z.literal("show"), question: Question }),
-  // Longer answers are cut to MAX_ANSWER_LENGTH by the state machine.
+  // Longer answers are cut to MAX_ANSWER_LENGTH (300) by the state machine.
   z.object({ action: z.literal("answer"), question: Question, text: z.string().max(2000) }),
 ]);
 
@@ -35,7 +41,18 @@ async function finishPending(id: string, owner: string | null, s: SessionState):
     if (!r.ok) return r;
     const a = r.session.answers[i];
     if (a.score !== null) continue;
-    const scored = a.silent ? null : standInScore(i);
+    let scored: { score: number; reason: string } | null = null;
+    if (!a.silent) {
+      const q = r.session.questions[i];
+      const out = await scoreAnswer({
+        judge: q.judge,
+        question: q.text,
+        answer: a.text,
+        claims: r.session.claims ?? [],
+      });
+      await addUsage(id, out.usage);
+      scored = out;
+    }
     r = await mutate(id, owner, (cur) => settleAnswer(cur, i, scored));
   }
   if (!r.ok) return r;
@@ -61,6 +78,22 @@ export async function POST(req: Request, ctx: RouteContext<"/api/sessions/[id]">
     let r: MutateResult;
 
     switch (body.action) {
+      case "scan": {
+        const out = await runSessionScan(id, owner);
+        switch (out.kind) {
+          case "done":
+            return ok(out.session);
+          case "pending":
+            return Response.json({ pending: true, view: toView(out.session, now) }, { status: 202 });
+          case "stale":
+            return fail("stale", out.session);
+          case "notFound":
+            return fail("notFound");
+          case "failed":
+            // The session is over: the client offers a way back to the start.
+            return fail(out.error, undefined, { restart: true });
+        }
+      }
       case "advance": {
         r = await mutate(id, owner, (s) => advance(s, body.from));
         // A scoring step that failed earlier gets another go before the grilling can end.

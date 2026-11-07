@@ -1,5 +1,6 @@
 import { Octokit } from "@octokit/rest";
 import { parseRepoUrl, type RepoRef } from "./repo-url";
+import { readableText, type Source } from "./sources";
 
 export { parseRepoUrl, type RepoRef };
 
@@ -65,7 +66,12 @@ export type RawRepoData = {
   };
   packageJson: string | null;
   requirementsTxt: string | null;
+  /** package.json / requirements.txt files below the root (e.g. backend/requirements.txt). */
+  nestedManifests: { path: string; text: string }[];
 };
+
+const MANIFEST = /(^|\/)(package\.json|requirements\.txt)$/;
+const NESTED_MANIFESTS = 4;
 
 function toGitHubError(err: unknown): GitHubError {
   if (err instanceof GitHubError) return err;
@@ -217,6 +223,23 @@ export async function fetchRepoData(
     const asText = (res: { data: unknown } | null) =>
       typeof res?.data === "string" ? res.data : null;
 
+    // Monorepos keep their dependencies one or two folders down (backend/, frontend/).
+    const headBlobs = blobs(headTree.data.tree);
+    const nestedPaths = headBlobs
+      .filter((p) => p.includes("/") && p.split("/").length <= 3 && MANIFEST.test(p))
+      .filter((p) => !/(^|\/)(node_modules|vendor|dist|build)\//.test(p))
+      .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))
+      .slice(0, NESTED_MANIFESTS);
+    const nestedManifests = (
+      await Promise.all(
+        nestedPaths.map(async (path) => {
+          const res = await orNull(gh.repos.getContent({ owner, repo, path, ...raw }));
+          const text = asText(res);
+          return text ? { path, text } : null;
+        }),
+      )
+    ).filter((m): m is { path: string; text: string } => m !== null);
+
     return {
       ref,
       meta: {
@@ -238,7 +261,7 @@ export async function fetchRepoData(
         type: e.type as TreeEntry["type"],
       })),
       treeEntriesTruncated: shallow.length > TREE_MAX_ENTRIES || headTree.data.truncated,
-      headFilePaths: blobs(headTree.data.tree),
+      headFilePaths: headBlobs,
       headTreeTruncated: headTree.data.truncated,
       commits,
       commitCount,
@@ -250,8 +273,38 @@ export async function fetchRepoData(
       },
       packageJson: asText(pkgRes),
       requirementsTxt: asText(reqRes),
+      nestedManifests,
     };
   } catch (err) {
     throw toGitHubError(err);
   }
+}
+
+/**
+ * Fetches the files the scan will read, at the scanned commit. Unreadable ones (missing,
+ * binary, minified, generated) are left out, so callers can tell what was actually read.
+ */
+export async function fetchSources(
+  ref: RepoRef,
+  sha: string,
+  paths: readonly string[],
+  token: string | undefined = process.env.GITHUB_TOKEN,
+): Promise<Source[]> {
+  const gh = client(token);
+  const results = await Promise.all(
+    paths.map(async (path) => {
+      try {
+        const res = await orNull(
+          gh.repos.getContent({ owner: ref.owner, repo: ref.repo, path, ref: sha, mediaType: { format: "raw" } }),
+        );
+        const text = typeof res?.data === "string" ? readableText(res.data) : null;
+        return text === null ? null : { path, text };
+      } catch (err) {
+        // One unreadable file shouldn't sink the scan; it just isn't read.
+        console.warn(JSON.stringify({ event: "scan.source", path, error: String(err) }));
+        return null;
+      }
+    }),
+  );
+  return results.filter((s): s is Source => s !== null);
 }

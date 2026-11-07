@@ -2,13 +2,20 @@
 // these, and saves the result. The client never runs them; it only mirrors SessionView.
 
 import { copy } from "./copy";
+import { displayTree } from "./file-tree";
+import type { Source } from "./sources";
 import {
   type ClaimStatus,
   type ClaimWeight,
+  type DemoStatus,
   type OddsEvent,
   type Tier,
+  BULK_FIRST_COMMIT_DELTA,
   SILENCE_SCORE,
+  START_ODDS,
+  capScanDelta,
   claimDelta,
+  demoDelta,
   clampAnswerScore,
   currentOdds,
   isNotGuilty,
@@ -25,7 +32,7 @@ export type Judge = (typeof JUDGES)[number];
 export const QUESTION_COUNT = 3;
 export const ANSWER_WINDOW_MS = 30_000;
 export const ANSWER_GRACE_MS = 3_000;
-export const MAX_ANSWER_LENGTH = 400;
+export const MAX_ANSWER_LENGTH = 300;
 
 export type Claim = {
   /** The claim as the README makes it, e.g. "SMS alerts when your turn is close". */
@@ -38,6 +45,19 @@ export type Claim = {
   evidence: string;
   /** The odds event label, e.g. "SMS claim unbacked". */
   label: string;
+  /** Unbacked claims: what's missing, e.g. "SMS provider". */
+  missing: string | null;
+  /** Unbacked claims: the files that were read looking for it. */
+  searched: string[];
+  /** Backed claims: a line (at most 120 characters) found verbatim in `file`. */
+  quote?: string | null;
+};
+
+/** What the scan measured in code, beside the claims. */
+export type ScanSignals = {
+  demo: { status: DemoStatus; url: string | null };
+  /** The first commit added more than 70% of today's files. */
+  bulkFirstCommit: boolean;
 };
 
 export type Question = {
@@ -78,6 +98,11 @@ export type SessionState = {
   answers: Answer[];
   events: OddsEvent[];
   panel: Panel | null;
+  signals: ScanSignals | null;
+  /** Every file path in the repo at scan time (capped). Later acts may only cite these. */
+  files: string[];
+  /** The files the scan fetched and read (truncated). Review comments may only quote these. */
+  sources: Source[];
 };
 
 export type SessionError =
@@ -98,35 +123,63 @@ const ok = (session: SessionState): Result => ({ ok: true, session });
 const fail = (error: SessionError): Result => ({ ok: false, error });
 
 export function newSession(id: string, repo: string): SessionState {
-  return { id, repo, act: "scan", claims: null, questions: [], answers: [], events: [], panel: null };
+  return {
+    id,
+    repo,
+    act: "scan",
+    claims: null,
+    questions: [],
+    answers: [],
+    events: [],
+    panel: null,
+    signals: null,
+    files: [],
+    sources: [],
+  };
 }
 
-/** Stores the scan: one odds event per claim, in order, and the three questions (not yet shown). */
-export function applyScan(
-  s: SessionState,
-  scan: { claims: Claim[]; questions: Omit<Question, "issuedAt">[] },
-): Result {
+export type Scan = {
+  claims: Claim[];
+  questions: Omit<Question, "issuedAt">[];
+  signals: ScanSignals;
+  files: string[];
+  sources: Source[];
+};
+
+/**
+ * Stores the scan: one odds event per claim, in order, then one per signal that moves the
+ * odds (demo link, bulk first commit). The scan's total is capped (SCAN_CAP_UP / DOWN), so
+ * a long README can't farm points. Questions are stored but not shown yet.
+ */
+export function applyScan(s: SessionState, scan: Scan): Result {
   if (s.act !== "scan") return fail("wrongAct");
   if (s.claims !== null) return fail("alreadyScanned");
   if (scan.questions.length !== QUESTION_COUNT) return fail("badScan");
 
   const events: OddsEvent[] = [];
+  const push = (e: Omit<Parameters<typeof makeEvent>[1], "act">) => {
+    const total = currentOdds(events) - START_ODDS;
+    events.push(makeEvent(events, { ...e, act: 1, rawDelta: capScanDelta(total, e.rawDelta) }));
+  };
   for (const c of scan.claims) {
-    events.push(
-      makeEvent(events, {
-        act: 1,
-        kind: "claim",
-        status: c.status,
-        rawDelta: claimDelta(c.status, c.weight),
-        reason: c.label,
-      }),
-    );
+    push({ kind: "claim", status: c.status, rawDelta: claimDelta(c.status, c.weight), reason: c.label });
+  }
+  const demo = demoDelta(scan.signals.demo.status);
+  if (demo !== 0) {
+    const reason = scan.signals.demo.status === "loads" ? copy.odds.demoLoads : copy.odds.demoDead;
+    push({ kind: "demo", rawDelta: demo, reason });
+  }
+  if (scan.signals.bulkFirstCommit) {
+    push({ kind: "commits", rawDelta: BULK_FIRST_COMMIT_DELTA, reason: copy.odds.bulkFirstCommit });
   }
   return ok({
     ...s,
     claims: scan.claims,
     questions: scan.questions.map((q) => ({ ...q, issuedAt: null })),
     events,
+    signals: scan.signals,
+    files: scan.files,
+    sources: scan.sources,
   });
 }
 
@@ -262,6 +315,9 @@ export type SessionView = {
   odds: number;
   events: OddsEvent[];
   claims: Claim[] | null;
+  signals: ScanSignals | null;
+  /** The files act 1 draws: cited files, their folders, and the top level. */
+  tree: string[];
   questionCount: number;
   questions: QuestionView[];
   panel: Panel | null;
@@ -289,6 +345,8 @@ export function toView(s: SessionState, now: number): SessionView {
     odds: currentOdds(s.events),
     events: s.events,
     claims: s.claims,
+    signals: s.signals,
+    tree: s.claims ? displayTree(s.files, s.claims) : [],
     questionCount: s.questions.length,
     questions,
     panel: at >= ACTS.indexOf("deliberation") ? s.panel : null,
