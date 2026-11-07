@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 import { cn } from "cn";
 import { copy } from "@/lib/copy";
 import {
+  AVATAR_SIZE,
   FRAMES,
   SPRITE_SIZE,
   REACTION_FRAME,
+  HEAD_CROP,
   frameIndex,
-  headPath,
   sheetPath,
   type Reaction,
 } from "@/lib/judge-sprites";
@@ -42,10 +43,13 @@ export function JudgePortrait({
   rest = "idle",
   reaction = null,
   dozing = false,
+  pose,
   label = true,
   className,
 }: {
   judge: Judge;
+  /** Hold this reaction for as long as it's set (a hover). */
+  pose?: Reaction | null;
   size?: PortraitSize;
   talking?: boolean;
   rest?: "idle" | "scan";
@@ -57,12 +61,13 @@ export function JudgePortrait({
   className?: string;
 }) {
   const reduce = useReducedMotion();
-  const blink = useBlink(!reduce && !talking && rest === "idle");
+  const blink = useBlink(!reduce && !talking && !pose && rest === "idle");
   const mouthOpen = useToggle(!reduce && talking, TALK_MS);
   const held = useHeld(reaction);
 
   let frame = "base";
   if (reduce) frame = "base";
+  else if (pose) frame = REACTION_FRAME[judge][pose];
   else if (held) frame = REACTION_FRAME[judge][held];
   else if (dozing && judge === "tired") frame = "dozing";
   else if (talking) frame = mouthOpen ? "talk" : "base";
@@ -75,7 +80,9 @@ export function JudgePortrait({
       role={label ? "img" : undefined}
       aria-label={label ? copy.judges[judge].name : undefined}
       aria-hidden={label ? undefined : true}
+      data-judge={judge}
       data-frame={frame}
+      data-talking={(!reduce && talking) || undefined}
       className={cn("shrink-0 bg-no-repeat", className)}
       style={{
         width: size,
@@ -89,27 +96,26 @@ export function JudgePortrait({
   );
 }
 
-/** A small head cut from the judge's base frame, for chat and reviewer lists. */
-export function JudgeHead({
-  judge,
-  size = 32,
-  className,
-}: {
-  judge: Judge;
-  size?: number;
-  className?: string;
-}) {
+/**
+ * A small head: the base frame of the sprite sheet, cropped to the face. At the default
+ * 40px the 80px crop is drawn at half size, so on a 2x screen every art pixel is exactly one
+ * device pixel, and on a 1x screen nearest-neighbour keeps every pixel it shows sharp.
+ */
+export function JudgeHead({ judge, size = AVATAR_SIZE, className }: { judge: Judge; size?: number; className?: string }) {
+  const crop = HEAD_CROP[judge];
+  const scale = size / crop.size;
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={headPath(judge)}
-      alt=""
+    <span
       aria-hidden
-      width={size}
-      height={size}
-      className={cn("shrink-0 rounded-full bg-bg", className)}
-      // Pixelated when it scales up by a whole number; smoothed when it shrinks.
-      style={{ imageRendering: size >= SPRITE_SIZE ? "pixelated" : "auto" }}
+      className={cn("block shrink-0 rounded-full bg-bg bg-no-repeat", className)}
+      style={{
+        width: size,
+        height: size,
+        backgroundImage: `url(${sheetPath(judge)})`,
+        backgroundSize: `${FRAMES[judge].length * SPRITE_SIZE * scale}px ${SPRITE_SIZE * scale}px`,
+        backgroundPosition: `${-crop.x * scale}px ${-crop.y * scale}px`,
+        imageRendering: "pixelated",
+      }}
     />
   );
 }
