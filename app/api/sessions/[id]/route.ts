@@ -8,7 +8,9 @@ import {
   applyPanel,
   issueQuestion,
   settleAnswer,
+  startRecording,
   toView,
+  pullLifeline,
   type SessionState,
 } from "@/lib/session";
 import { overBudget } from "@/lib/budget";
@@ -16,6 +18,7 @@ import { runSessionScan } from "@/lib/run-scan";
 import type { Emit } from "@/lib/scan-progress";
 import { scoreAnswer } from "@/lib/answer-score";
 import { PanelError, runPanel } from "@/lib/panel";
+import { errorText, log } from "@/lib/log";
 import {
   addUsage,
   claimPanel,
@@ -35,9 +38,12 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("scan") }),
   z.object({ action: z.literal("advance"), from: z.enum(ACTS) }),
   z.object({ action: z.literal("show"), question: Question }),
-  // Longer answers are cut to MAX_ANSWER_LENGTH (300) by the state machine.
-  z.object({ action: z.literal("answer"), question: Question, text: z.string().max(2000) }),
+  // Longer answers are cut to MAX_ANSWER_LENGTH by the state machine.
+  z.object({ action: z.literal("answer"), question: Question, text: z.string().max(4000) }),
   z.object({ action: z.literal("deliberate") }),
+  z.object({ action: z.literal("lifeline"), question: Question }),
+  // A voice recording started: the server notes the time, so the upload is judged by it.
+  z.object({ action: z.literal("recording"), question: Question }),
 ]);
 
 const ok = (s: SessionState) => Response.json({ view: toView(s, Date.now()) });
@@ -83,28 +89,20 @@ async function deliberate(id: string, owner: string | null): Promise<Deliberatio
   if (s.act !== "deliberation" || s.panel !== null) return { kind: "done", session: s };
   // Failed deliberations can be retried; past the session's budget they stop costing.
   if (overBudget(loaded.spent)) {
-    console.error(JSON.stringify({ event: "panel.over_budget", id, ...loaded.spent }));
+    log.error("panel.over_budget", { id, ...loaded.spent });
     return { kind: "failed", session: s, error: "judgeFailed" };
   }
   if (!(await claimPanel(id))) return { kind: "pending", session: s };
   try {
     const out = await runPanel(s);
     await addUsage(id, out.usage);
-    console.log(
-      JSON.stringify({
-        event: "panel.done",
-        id,
-        dropped: out.dropped,
-        input_tokens: out.usage.inputTokens,
-        output_tokens: out.usage.outputTokens,
-      }),
-    );
+    log.info("panel.done", { id, dropped: out.dropped, input_tokens: out.usage.inputTokens, output_tokens: out.usage.outputTokens });
     const r = await mutate(id, owner, (cur) => applyPanel(cur, out.panel));
     if (r.ok) return { kind: "done", session: r.session };
     return r.session ? { kind: "done", session: r.session } : { kind: "notFound" };
   } catch (err) {
     if (err instanceof PanelError) await addUsage(id, err.usage);
-    console.error(JSON.stringify({ event: "panel.failed", id, error: err instanceof Error ? err.message : String(err) }));
+    log.error("panel.failed", { id, error: errorText(err) });
     await releasePanel(id);
     return { kind: "failed", session: s, error: err instanceof PanelError && err.swamped ? "swamped" : "judgeFailed" };
   }
@@ -150,7 +148,7 @@ function streamScan(id: string, owner: string | null): Response {
       try {
         res = await scanResponse(id, owner, (p) => write({ type: "progress", event: p }));
       } catch (err) {
-        console.error(JSON.stringify({ event: "session.action.error", id, action: "scan", error: String(err) }));
+        log.error("session.action.error", { id, action: "scan", error: String(err) });
         res = fail("judgeFailed");
       }
       write({ type: "result", status: res.status, body: await res.json() });
@@ -208,6 +206,12 @@ export async function POST(req: Request, ctx: RouteContext<"/api/sessions/[id]">
       case "show":
         r = await mutate(id, owner, (s) => issueQuestion(s, body.question, now));
         break;
+      case "lifeline":
+        r = await mutate(id, owner, (s) => pullLifeline(s, body.question, now));
+        break;
+      case "recording":
+        r = await mutate(id, owner, (s) => startRecording(s, body.question, now));
+        break;
       case "answer": {
         r = await mutate(id, owner, (s) => acceptAnswer(s, body.question, body.text, now));
         if (r.ok) r = await finishPending(id, owner, r.session);
@@ -217,14 +221,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/sessions/[id]">
 
     return r.ok ? ok(r.session) : failMutation(r);
   } catch (err) {
-    console.error(
-      JSON.stringify({
-        event: "session.action.error",
-        id,
-        action: body.action,
-        error: err instanceof Error ? err.message : JSON.stringify(err),
-      }),
-    );
+    log.error("session.action.error", { id, action: body.action, error: err instanceof Error ? err.message : JSON.stringify(err) });
     return fail("judgeFailed");
   }
 }

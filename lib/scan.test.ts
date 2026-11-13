@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { tokens } from "./model-test-utils";
+import { describe, test } from "vitest";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { RawRepoData } from "./github";
 import { buildClaimsPrompt, buildVerifyPrompt, promptFiles, runScanModel } from "./scan";
@@ -47,9 +48,9 @@ function repo(readme = INJECTION): RawRepoData {
 }
 
 const questions = {
-  engineer: { text: "Which file sends the SMS?", caught: null },
-  investor: { text: "Who pays?", caught: null },
-  tired: { text: "In one sentence. What is it?", caught: null },
+  engineer: { text: "Which file sends the SMS?", caught: null, kind: "fact" },
+  investor: { text: "Who pays?", caught: null, kind: "decision" },
+  tired: { text: "In one sentence. What is it?", caught: null, kind: "fact" },
 };
 
 const claimsA = () => ({
@@ -144,7 +145,8 @@ describe("scan calls", () => {
     const r = await runScanModel(repo(), { call: model([claimsA()], [fooled]), fetch: fetchFrom(FILES).fetch });
     assert.equal(r.downgraded, 2);
     assert.ok(r.scan.claims.every((c) => c.status === "unclear"));
-    assert.deepEqual(r.usage, { inputTokens: 2000, outputTokens: 400 });
+    assert.deepEqual(tokens(r.usage), { inputTokens: 2000, outputTokens: 400 });
+    assert.equal(r.usage.calls.length, 2);
   });
 
   test("a real quote is kept, and a not-found finding names the files read", async () => {
@@ -189,11 +191,12 @@ describe("scan calls", () => {
       call: model(["not json", claimsA()], ["{}", { verdicts: [], questions }]),
       fetch: fetchFrom(FILES).fetch,
     });
-    assert.deepEqual(r.usage, { inputTokens: 4000, outputTokens: 800 });
+    assert.deepEqual(tokens(r.usage), { inputTokens: 4000, outputTokens: 800 });
+    assert.deepEqual(r.usage.calls.map((c) => c.step), ["scan.claims", "scan.claims", "scan.verify", "scan.verify"]);
   });
 
   test("two bad outputs from call B fail the scan", async () => {
-    const tooLong = () => ({ verdicts: [], questions: { ...questions, tired: { text: "x".repeat(300), caught: null } } });
+    const tooLong = () => ({ verdicts: [], questions: { ...questions, tired: { text: "x".repeat(300), caught: null, kind: "fact" } } });
     await assert.rejects(
       runScanModel(repo(), { call: model([claimsA()], [tooLong(), tooLong()]), fetch: fetchFrom(FILES).fetch }),
       /invalid verify output after retry/,

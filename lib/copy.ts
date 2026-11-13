@@ -28,7 +28,7 @@ export const copy = {
     },
     meet: {
       heading: "Meet the panel",
-      lede: "Three judges, three angles. Each one asks one question, and you get 30 seconds.",
+      lede: "Three judges, three angles. Each one asks one question, and you get 45 to 90 seconds to answer it, typed or out loud.",
       playedBy: "played by",
       hint: "Hover or tap to hear the question",
       sample: "Sample question",
@@ -45,7 +45,7 @@ export const copy = {
         "The panel remembers one sentence. Make sure it's yours.",
       ],
       play: "Play the full sample session",
-      playNote: "All four acts, sample data. Doesn't count toward your 3 a day.",
+      playNote: "All four acts, sample data. Doesn't count toward your sessions today.",
     },
     walkAway: {
       heading: "What you walk away with",
@@ -69,7 +69,7 @@ export const copy = {
       },
       cost: {
         q: "What does it cost?",
-        a: "Nothing. Three sessions a day each, so the judges stay awake for everyone.",
+        a: "Nothing. A few sessions a day each, so the judges stay awake for everyone.",
       },
     },
     final: "Your repo is next.",
@@ -77,7 +77,12 @@ export const copy = {
     placeholder: "github.com/you/your-project",
     button: "Face the panel",
     starting: "Finding a panel",
-    underButton: "About 4 minutes. 3 questions, 30 seconds each. Free, no sign-up.",
+    underButton: "About 6 minutes. 3 questions, typed or spoken. Free, no sign-up.",
+    prefs: {
+      toggle: "Accessibility",
+      extended: "Extended time",
+      extendedNote: "Twice as long to answer every question. No penalty, and it never shows on your review.",
+    },
     demoToggle: "Add a demo link or video (optional)",
     demoLabel: "Demo link or video",
     demoPlaceholder: "your-app.vercel.app or a YouTube, Loom, Vimeo or Drive link",
@@ -147,7 +152,7 @@ export const copy = {
     previous: "See the last review",
     again: {
       heading: "Fixed something? Get a re-review.",
-      body: "Push your fixes to GitHub, then ask the panel to look again. They check each fix against what you pushed, and acting on their feedback is worth up to 12 points. It counts as one of your 3 sessions today.",
+      body: "Push your fixes to GitHub, then ask the panel to look again. They check each fix against what you pushed, and acting on their feedback is worth up to 12 points. It counts as one of your sessions today.",
       button: "Ask for a re-review",
       busy: "Finding the panel…",
     },
@@ -167,6 +172,7 @@ export const copy = {
     demoDead: "Demo link is dead",
     bulkFirstCommit: "Most of the code arrived in one commit.",
     late: "Answered after the buzzer",
+    lifeline: "Took 30 more seconds",
   },
   acts: {
     scan: {
@@ -218,6 +224,25 @@ export const copy = {
     grilling: {
       answerLabel: "Your answer",
       hint: "Enter to answer. Silence counts as an answer too.",
+      read: "Clock starts in {n}",
+      voice: {
+        label: "Answer out loud",
+        idle: "Tap or hold to talk",
+        idleDesktop: "Hold space or click to talk",
+        recording: "Listening. Tap to stop",
+        holding: "Listening. Let go to stop",
+        uploading: "Writing down what you said",
+        denied: "No microphone access, so typing it is.",
+        unsupported: "This browser can't record audio, so typing it is.",
+        off: "Voice is off.",
+        turnOn: "Use voice",
+        seconds: "{s}s",
+      },
+      lifeline: {
+        button: "+30s",
+        label: "Take 30 more seconds. Costs 2 points.",
+        used: "fine. thirty more seconds. it's going on your record.",
+      },
       counter: "{n} of {max}",
       counterLabel: "{n} of {max} characters used",
       thinking: "{judge} is writing something down.",
@@ -374,13 +399,18 @@ export const copy = {
     swamped: "The panel's swamped. Try again in a minute.",
     githubAuth: "We can't get into GitHub right now. That's on us, not your repo. Try again in a few minutes.",
     rateLimited:
-      "You've faced the panel 3 times today. The verdict isn't changing. Come back tomorrow.",
+      "You've used today's sessions. The verdict isn't changing. Come back tomorrow.",
     dailyCap: "The judges are asleep. Come back tomorrow.",
+    spendCap: "The judges are asleep. Come back tomorrow.",
     stale: "The panel has moved on. Picking up where you are.",
     alreadyAnswered: "You already answered that one. Judges don't take do-overs.",
     nothingNew: "Nothing new on GitHub since the last review. Push your fixes, then ask again.",
     notReviewed: "Finish this session's review first, then ask for a re-review.",
     network: "Lost the connection to the room. Try again.",
+    tooLate: "The buzzer went before that got in.",
+    lifelineUsed: "You've already used your lifeline.",
+    voiceUnavailable: "Voice answers aren't working right now. Type yours instead.",
+    voiceEmpty: "Didn't catch any words. Try again, or type it.",
   },
   demo: {
     header: "Sample session · {repo}",
@@ -412,7 +442,7 @@ export const copy = {
     empty: "The first guides are on their way.",
     cta: {
       title: "Would yours win?",
-      body: "Paste your repo. Three judges check every claim, grill you for 30 seconds each, and give you your odds. Free, no sign-up.",
+      body: "Paste your repo. Three judges check every claim, grill you with a question each, and give you your odds. Free, no sign-up.",
       button: "Face the panel",
     },
   },
@@ -429,13 +459,13 @@ export const copy = {
           "Your three answers, the judges' reactions and scores, and the judges' chat in act 3.",
           "The review: status, checks, one-liner, fixes and review comments.",
           "A demo link, if you gave one.",
-          "A hashed, salted version of your IP address, to stop anyone running more than 3 sessions a day. Never the address itself.",
+          "A hashed, salted version of your IP address, to cap how many sessions anyone runs in a day. Never the address itself.",
         ],
       },
       {
         heading: "Your code is never kept",
         body: [
-          "To check your claims we read up to 10 files from your public repo. We keep them only until the review is written, a few minutes at most, and delete them within a day if you leave before then. A cache of a scan, so the same commit isn't paid for twice, is deleted after 24 hours.",
+          "To check your claims we read up to 10 files from your public repo. We keep them only until the review is written, a few minutes at most, and delete them within a day if you leave before then. So the same commit isn't paid for twice, we keep its findings (never the code) for 7 days.",
           "When you ask for a re-review, we also read the lines you added since the last review, to check each fix the judges asked for. We keep only the one line that shows each fix, with the review.",
           "Each review comment quotes a few lines from one of those files, the way a code review does. Those few lines stay with the review.",
         ],
@@ -465,6 +495,19 @@ export const copy = {
       },
     ],
     updated: "Last updated {date}.",
+  },
+  // A cap was hit when a session tried to start. Never an error page: the Tired Judge says so.
+  asleep: {
+    title: "The judges are asleep.",
+    line: {
+      rateLimited: "that's all your sessions for today. go home. i'm going home.",
+      dailyCap: "everyone came tonight. we're done. the coffee's gone.",
+      spendCap: "everyone came tonight. we're done. the coffee's gone.",
+    },
+    reset: "They wake up at {time} your time, in {left}.",
+    left: { hm: "{h}h {m}m", m: "{m}m", soon: "under a minute" },
+    shareLast: "Share your last review",
+    guides: "Read the guides while you wait",
   },
   serverError: {
     message: "The panel walked out mid-session. That one's on us.",
