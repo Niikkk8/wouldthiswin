@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,9 +9,12 @@ import { Label } from "@/components/ui/label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { JudgesAsleep } from "@/components/judges-asleep";
 import { AccessibilityPrefs } from "./accessibility-prefs";
+import { SubmissionFields, type SubmissionValue } from "./submission-fields";
+import { TrackPicker } from "./track-picker";
 import { copy } from "@/lib/copy";
 import { parseDemoLink } from "@/lib/demo-link";
 import { parseRepoUrl } from "@/lib/repo-url";
+import { parseDevpostUrl } from "@/lib/evidence/devpost-url";
 import { startSession, type AsleepInfo } from "@/lib/start-session";
 import { ChevronRight } from "lucide-react";
 import { cn } from "cn";
@@ -19,20 +22,54 @@ import { cn } from "cn";
 /** "Challenge a friend" isn't built yet: the link stays in the code, off the page. */
 const SHOW_VERSUS = false;
 
+const noop = () => () => {};
+
+function readPrefill(): string {
+  const given = new URLSearchParams(window.location.search).get("repo");
+  return given && parseRepoUrl(`github.com/${given}`) ? `github.com/${given}` : "";
+}
+
 /** Linking to `/#repo` lands on the hero form with the field focused. */
 export const REPO_FOCUS = "repo";
 
 /** The repo field. `id` keeps the field ids unique when the page has the form twice. */
-export function RepoForm({ id = "repo", eventSlug, className }: { id?: string; eventSlug?: string; className?: string }) {
+export function RepoForm({
+  id = "repo",
+  eventSlug,
+  tracks = [],
+  className,
+}: {
+  id?: string;
+  eventSlug?: string;
+  /** An event's sponsor tracks, to pick from. */
+  tracks?: readonly string[];
+  className?: string;
+}) {
   const ids = { repo: id, note: `${id}-note`, demo: `${id}-demo`, demoNote: `${id}-demo-note` };
   const router = useRouter();
-  const [repo, setRepo] = useState("");
+  // A link from a repo check (/r/[id]) arrives with ?repo=owner/name: it fills the field until
+  // the visitor types.
+  const prefill = useSyncExternalStore(
+    noop,
+    () => (id === REPO_FOCUS ? readPrefill() : ""),
+    () => "",
+  );
+  const [typed, setRepo] = useState<string | null>(null);
+  const repo = typed ?? prefill;
   const [invalid, setInvalid] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
   const [demo, setDemo] = useState("");
   const [demoInvalid, setDemoInvalid] = useState(false);
   const [pending, setPending] = useState(false);
   const [asleep, setAsleep] = useState<AsleepInfo | null>(null);
+  const [submission, setSubmission] = useState<SubmissionValue>({
+    devpost: "",
+    text: "",
+    start: "",
+    end: "",
+  });
+  const [devpostInvalid, setDevpostInvalid] = useState(false);
+  const [entered, setEntered] = useState<string[]>([]);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -68,8 +105,24 @@ export function RepoForm({ id = "repo", eventSlug, className }: { id?: string; e
       toast.error(copy.errors.invalidDemo);
       return;
     }
+    const devpost = submission.devpost.trim();
+    if (devpost && !parseDevpostUrl(devpost)) {
+      setDevpostInvalid(true);
+      toast.error(copy.errors.invalidDevpost);
+      return;
+    }
     setPending(true);
-    const r = await startSession({ repoUrl: repo, ...(demoUrl ? { demoUrl } : {}), ...(eventSlug ? { eventSlug } : {}) });
+    const r = await startSession({
+      repoUrl: repo,
+      ...(demoUrl ? { demoUrl } : {}),
+      ...(eventSlug ? { eventSlug } : {}),
+      ...(devpost ? { devpostUrl: devpost } : {}),
+      ...(submission.text.trim() ? { submissionText: submission.text } : {}),
+      // datetime-local is the visitor's own time; the server gets an exact instant.
+      ...(submission.start ? { windowStart: new Date(submission.start).toISOString() } : {}),
+      ...(submission.end ? { windowEnd: new Date(submission.end).toISOString() } : {}),
+      ...(entered.length ? { tracks: entered } : {}),
+    });
     if (r.kind === "started") return router.push(`/s/${r.id}`);
     setPending(false);
     if (r.kind === "asleep") setAsleep(r.asleep);
@@ -143,20 +196,32 @@ export function RepoForm({ id = "repo", eventSlug, className }: { id?: string; e
           </p>
         </div>
       </details>
+      <SubmissionFields
+        id={id}
+        value={submission}
+        devpostInvalid={devpostInvalid}
+        onChange={(v) => {
+          setSubmission(v);
+          setDevpostInvalid(false);
+        }}
+      />
+      {tracks.length > 0 && (
+        <TrackPicker id={id} tracks={tracks} value={entered} onChange={setEntered} />
+      )}
       <AccessibilityPrefs id={id} />
       {SHOW_VERSUS && (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-disabled
-            className="mt-7 cursor-not-allowed text-[16px] font-bold text-text-subtle underline decoration-1 underline-offset-[6px]"
-          >
-            {copy.landing.versus}
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{copy.landing.versusSoon}</TooltipContent>
-      </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-disabled
+              className="mt-7 cursor-not-allowed text-[16px] font-bold text-text-subtle underline decoration-1 underline-offset-[6px]"
+            >
+              {copy.landing.versus}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{copy.landing.versusSoon}</TooltipContent>
+        </Tooltip>
       )}
     </form>
   );

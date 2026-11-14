@@ -2,13 +2,12 @@ import { z } from "zod";
 import { badRequest, fail, failMutation } from "@/lib/api";
 import {
   ACTS,
-  QUESTION_COUNT,
+  MAX_QUESTIONS,
   acceptAnswer,
   advance,
   applyPanel,
   issueQuestion,
   settleAnswer,
-  startRecording,
   toView,
   pullLifeline,
   type SessionState,
@@ -18,6 +17,7 @@ import { runSessionScan } from "@/lib/run-scan";
 import type { Emit } from "@/lib/scan-progress";
 import { scoreAnswer } from "@/lib/answer-score";
 import { PanelError, runPanel } from "@/lib/panel";
+import { judgeContextFor } from "@/lib/events";
 import { errorText, log } from "@/lib/log";
 import {
   addUsage,
@@ -32,7 +32,11 @@ import {
 // The scan: GitHub (~5s), demo check in parallel, up to two model calls.
 export const maxDuration = 60;
 
-const Question = z.number().int().min(0).max(QUESTION_COUNT - 1);
+const Question = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_QUESTIONS - 1);
 
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("scan") }),
@@ -42,20 +46,22 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("answer"), question: Question, text: z.string().max(4000) }),
   z.object({ action: z.literal("deliberate") }),
   z.object({ action: z.literal("lifeline"), question: Question }),
-  // A voice recording started: the server notes the time, so the upload is judged by it.
-  z.object({ action: z.literal("recording"), question: Question }),
 ]);
 
 const ok = (s: SessionState) => Response.json({ view: toView(s, Date.now()) });
 
 /** Scores any recorded-but-unscored answers in order. Safe to call twice: each is scored once. */
-async function finishPending(id: string, owner: string | null, s: SessionState): Promise<MutateResult> {
+async function finishPending(
+  id: string,
+  owner: string | null,
+  s: SessionState,
+): Promise<MutateResult> {
   let r: MutateResult = { ok: true, session: s };
   for (let i = 0; i < s.answers.length; i++) {
     if (!r.ok) return r;
     const a = r.session.answers[i];
     if (a.score !== null) continue;
-    let scored: { score: number; reason: string } | null = null;
+    let scored: { score: number; reason: string; followUp: string | null } | null = null;
     if (!a.silent) {
       const q = r.session.questions[i];
       const out = await scoreAnswer({
@@ -63,6 +69,7 @@ async function finishPending(id: string, owner: string | null, s: SessionState):
         question: q.text,
         answer: a.text,
         claims: r.session.claims ?? [],
+        eventContext: judgeContextFor(r.session.eventSlug),
       });
       await addUsage(id, out.usage);
       scored = out;
@@ -96,7 +103,12 @@ async function deliberate(id: string, owner: string | null): Promise<Deliberatio
   try {
     const out = await runPanel(s);
     await addUsage(id, out.usage);
-    log.info("panel.done", { id, dropped: out.dropped, input_tokens: out.usage.inputTokens, output_tokens: out.usage.outputTokens });
+    log.info("panel.done", {
+      id,
+      dropped: out.dropped,
+      input_tokens: out.usage.inputTokens,
+      output_tokens: out.usage.outputTokens,
+    });
     const r = await mutate(id, owner, (cur) => applyPanel(cur, out.panel));
     if (r.ok) return { kind: "done", session: r.session };
     return r.session ? { kind: "done", session: r.session } : { kind: "notFound" };
@@ -104,7 +116,11 @@ async function deliberate(id: string, owner: string | null): Promise<Deliberatio
     if (err instanceof PanelError) await addUsage(id, err.usage);
     log.error("panel.failed", { id, error: errorText(err) });
     await releasePanel(id);
-    return { kind: "failed", session: s, error: err instanceof PanelError && err.swamped ? "swamped" : "judgeFailed" };
+    return {
+      kind: "failed",
+      session: s,
+      error: err instanceof PanelError && err.swamped ? "swamped" : "judgeFailed",
+    };
   }
 }
 
@@ -117,7 +133,10 @@ async function scanResponse(id: string, owner: string | null, emit?: Emit): Prom
     case "done":
       return ok(out.session);
     case "pending":
-      return Response.json({ pending: true, view: toView(out.session, Date.now()) }, { status: 202 });
+      return Response.json(
+        { pending: true, view: toView(out.session, Date.now()) },
+        { status: 202 },
+      );
     case "stale":
       return fail("stale", out.session);
     case "notFound":
@@ -158,7 +177,11 @@ function streamScan(id: string, owner: string | null): Response {
     },
   });
   return new Response(stream, {
-    headers: { "content-type": `${NDJSON}; charset=utf-8`, "cache-control": "no-store", "x-accel-buffering": "no" },
+    headers: {
+      "content-type": `${NDJSON}; charset=utf-8`,
+      "cache-control": "no-store",
+      "x-accel-buffering": "no",
+    },
   });
 }
 
@@ -187,7 +210,10 @@ export async function POST(req: Request, ctx: RouteContext<"/api/sessions/[id]">
           case "done":
             return ok(out.session);
           case "pending":
-            return Response.json({ pending: true, view: toView(out.session, now) }, { status: 202 });
+            return Response.json(
+              { pending: true, view: toView(out.session, now) },
+              { status: 202 },
+            );
           case "notFound":
             return fail("notFound");
           case "failed":
@@ -209,9 +235,6 @@ export async function POST(req: Request, ctx: RouteContext<"/api/sessions/[id]">
       case "lifeline":
         r = await mutate(id, owner, (s) => pullLifeline(s, body.question, now));
         break;
-      case "recording":
-        r = await mutate(id, owner, (s) => startRecording(s, body.question, now));
-        break;
       case "answer": {
         r = await mutate(id, owner, (s) => acceptAnswer(s, body.question, body.text, now));
         if (r.ok) r = await finishPending(id, owner, r.session);
@@ -221,7 +244,11 @@ export async function POST(req: Request, ctx: RouteContext<"/api/sessions/[id]">
 
     return r.ok ? ok(r.session) : failMutation(r);
   } catch (err) {
-    log.error("session.action.error", { id, action: body.action, error: err instanceof Error ? err.message : JSON.stringify(err) });
+    log.error("session.action.error", {
+      id,
+      action: body.action,
+      error: err instanceof Error ? err.message : JSON.stringify(err),
+    });
     return fail("judgeFailed");
   }
 }

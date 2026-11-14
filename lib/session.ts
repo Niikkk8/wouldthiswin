@@ -4,16 +4,20 @@
 import { copy, fill } from "./copy";
 import {
   acceptsLifeline,
-  acceptsRecordingStart,
-  acceptsSpoken,
-  acceptsUpload,
+  acceptsAnswer,
   clockView,
   type ClockSettings,
   type QuestionKind,
 } from "./deadline";
 import { displayTree } from "./file-tree";
+import type { ClaimCategory } from "./evidence/extract";
+import type { Finding } from "./findings";
+import type { PitchFacts } from "./pitch";
+import type { SourceKind } from "./evidence/sources";
 import type { Iteration } from "./recheck";
 import { reviewOf, type Review } from "./review";
+import { rubricFor } from "./events";
+import { aggregate, rubricDelta, type Rubric, type ScoredCriterion } from "./rubric";
 import type { Source } from "./sources";
 import {
   type ClaimStatus,
@@ -43,7 +47,11 @@ export const JUDGES = ["engineer", "investor", "tired"] as const;
 export type Judge = (typeof JUDGES)[number];
 
 export const QUESTION_COUNT = 3;
-/** Long enough for 90 seconds of speech, transcribed. */
+/** A vague answer gets one short follow-up from the same judge; at most this many a session. */
+export const MAX_FOLLOW_UPS = 2;
+/** The most questions a grilling can have: one per judge, plus the follow-ups. */
+export const MAX_QUESTIONS = QUESTION_COUNT + MAX_FOLLOW_UPS;
+/** Long enough for 90 seconds of speech. */
 export const MAX_ANSWER_LENGTH = 1000;
 
 export type Claim = {
@@ -63,6 +71,16 @@ export type Claim = {
   searched: string[];
   /** Backed and mocked claims: a line (at most 120 characters) found verbatim in `file`. */
   quote?: string | null;
+  /** The line `quote` is on, at the scanned commit. */
+  line?: number | null;
+  /** The verification agent's verdict (lib/evidence/verify.ts). Older rows have none. */
+  verdict?: "supported" | "partial" | "unsupported" | "cant_verify";
+  category?: ClaimCategory;
+  /** Where the claim was made, and the words that made it. */
+  source?: SourceKind;
+  span?: string;
+  /** Lines at the scanned commit that show it, as the agent read them. */
+  citations?: { path: string; start: number; end: number }[];
 };
 
 /** What the scan measured in code, beside the claims. */
@@ -73,6 +91,12 @@ export type ScanSignals = {
   bulkFirstCommit: boolean;
   /** A re-review: what the panel found checking last round's fixes against the diff. */
   iteration?: Iteration;
+  /** The commit the scan read. Evidence links point at files at exactly this commit. */
+  commit?: string;
+  /** What the deterministic checks found (lib/checks). Scans from before them have none. */
+  checks?: Finding[];
+  /** The stack and the setup steps the repo supports, for the honest pitch tools (lib/pitch.ts). */
+  pitch?: PitchFacts;
 };
 
 export type Question = {
@@ -86,14 +110,21 @@ export type Question = {
   issuedAt: number | null;
   /** The session's one lifeline was pulled on this question: 30 more seconds. */
   lifeline?: boolean;
-  /** Server time a voice recording started, if one did. Uploads are judged against it. */
-  recordingStartedAt?: number | null;
+  /** A follow-up: the index of the question whose vague answer it follows. */
+  followUpOf?: number;
+  /** The finding the question is about (lib/findings.ts), when it's grounded in one. */
+  findingId?: string | null;
 };
 
 /** The window a question gets when the scan didn't say: the one-sentence question is a quick fact. */
-const DEFAULT_KIND: Record<Judge, QuestionKind> = { tired: "fact", investor: "decision", engineer: "tradeoff" };
+const DEFAULT_KIND: Record<Judge, QuestionKind> = {
+  tired: "fact",
+  investor: "decision",
+  engineer: "tradeoff",
+};
 
-export const kindOf = (q: Pick<Question, "kind" | "judge">): QuestionKind => q.kind ?? DEFAULT_KIND[q.judge];
+export const kindOf = (q: Pick<Question, "kind" | "judge">): QuestionKind =>
+  q.kind ?? DEFAULT_KIND[q.judge];
 
 /** Per-person settings, copied onto the session when it starts. Never shown on public surfaces. */
 export type SessionSettings = ClockSettings;
@@ -123,6 +154,10 @@ export type Panel = {
   oneLiner: string;
   fixes: string[];
   reviews: Record<Judge, JudgeReview>;
+  /** The rubric, scored. Panels written before rubrics existed have none. */
+  criteria?: ScoredCriterion[];
+  /** Per question, in order: what a strong answer would have covered. Shown after the verdict, to the owner. */
+  strongAnswers?: string[][];
 };
 
 export type SessionState = {
@@ -140,7 +175,21 @@ export type SessionState = {
   /** The files the scan fetched and read (truncated). Review comments may only quote these. */
   sources: Source[];
   settings: SessionSettings;
+  /** Opt-ins, both off by default: a public /v link, and a place on the public board. */
+  visibility: Visibility;
+  /** The event this session was judged for (lib/events): its rubric and judge context. */
+  eventSlug: string | null;
 };
+
+export type Visibility = { shareable: boolean; listed: boolean };
+export const PRIVATE: Visibility = { shareable: false, listed: false };
+
+/** Listing needs a shareable verdict; turning sharing off takes it off the board too. */
+export function nextVisibility(current: Visibility, change: Partial<Visibility>): Visibility {
+  const shareable = change.shareable ?? current.shareable;
+  const listed = shareable ? (change.listed ?? current.listed) : false;
+  return { shareable, listed: listed && shareable };
+}
 
 export type SessionError =
   | "wrongAct"
@@ -177,6 +226,8 @@ export function newSession(id: string, repo: string): SessionState {
     files: [],
     sources: [],
     settings: DEFAULT_SETTINGS,
+    visibility: PRIVATE,
+    eventSlug: null,
   };
 }
 
@@ -206,13 +257,22 @@ export function applyScan(s: SessionState, scan: Scan): Result {
     events.push(makeEvent(events, { ...e, act: 1, rawDelta: capScanDelta(total, e.rawDelta) }));
   };
   for (const c of scan.claims) {
-    push({ kind: "claim", status: c.status, rawDelta: claimDelta(c.status, c.weight), reason: c.label });
+    push({
+      kind: "claim",
+      status: c.status,
+      rawDelta: claimDelta(c.status, c.weight),
+      reason: c.label,
+    });
   }
   const demo = demoDelta(scan.signals.demo.status);
   if (demo !== 0) {
     const status = scan.signals.demo.status;
     const reason =
-      status === "loads" ? copy.odds.demoLoads : status === "video" ? copy.odds.demoVideo : copy.odds.demoDead;
+      status === "loads"
+        ? copy.odds.demoLoads
+        : status === "video"
+          ? copy.odds.demoVideo
+          : copy.odds.demoDead;
     push({ kind: "demo", rawDelta: demo, reason });
   }
   if (scan.signals.bulkFirstCommit) {
@@ -222,7 +282,9 @@ export function applyScan(s: SessionState, scan: Scan): Result {
   // panel's feedback is its own signal, worth at most +12.
   for (const f of scan.signals.iteration?.fixes ?? []) {
     const reason = fill(copy.iteration.event[f.status], { fix: clip(f.fix, 48) });
-    events.push(makeEvent(events, { act: 1, kind: "iteration", rawDelta: fixDelta(f.status), reason }));
+    events.push(
+      makeEvent(events, { act: 1, kind: "iteration", rawDelta: fixDelta(f.status), reason }),
+    );
   }
   return ok({
     ...s,
@@ -269,7 +331,10 @@ export function issueQuestion(s: SessionState, index: number, now: number): Resu
 type OpenQuestion = Question & { issuedAt: number };
 
 /** The question on the clock: issued, not yet answered. */
-function openQuestion(s: SessionState, index: number): { ok: true; q: OpenQuestion } | { ok: false; error: SessionError } {
+function openQuestion(
+  s: SessionState,
+  index: number,
+): { ok: true; q: OpenQuestion } | { ok: false; error: SessionError } {
   if (s.act !== "grilling") return { ok: false, error: "wrongAct" };
   if (index < 0 || index >= s.questions.length) return { ok: false, error: "badQuestion" };
   if (index < s.answers.length) return { ok: false, error: "alreadyAnswered" };
@@ -281,29 +346,13 @@ function openQuestion(s: SessionState, index: number): { ok: true; q: OpenQuesti
 
 const clockOf = (q: OpenQuestion) => ({ ...q, kind: kindOf(q) });
 
-/** Late by the server's clock (lib/deadline.ts), with the voice grace when a recording started in time. */
+/** Late by the server's clock (lib/deadline.ts). Spoken and typed answers share the rule. */
 function isLate(s: SessionState, q: OpenQuestion, now: number): boolean {
-  return !acceptsSpoken(clockOf(q), s.settings, q.recordingStartedAt ?? null, now);
+  return !acceptsAnswer(clockOf(q), s.settings, now);
 }
 
-/** Marks when a voice recording started, once, if the clock is still running. */
-export function startRecording(s: SessionState, index: number, now: number): Result {
-  const open = openQuestion(s, index);
-  if (!open.ok) return fail(open.error);
-  if (open.q.recordingStartedAt != null) return ok(s);
-  if (!acceptsRecordingStart(clockOf(open.q), s.settings, now)) return fail("tooLate");
-  const questions = s.questions.map((q, i) => (i === index ? { ...q, recordingStartedAt: now } : q));
-  return ok({ ...s, questions });
-}
-
-/** Whether a recording's audio may be transcribed now. Null when it may; the reason otherwise. */
-export function uploadRefusal(s: SessionState, index: number, now: number): SessionError | null {
-  const open = openQuestion(s, index);
-  if (!open.ok) return open.error;
-  return acceptsUpload(clockOf(open.q), s.settings, open.q.recordingStartedAt ?? null, now) ? null : "tooLate";
-}
-
-export const lifelineUsed = (s: Pick<SessionState, "questions">) => s.questions.some((q) => q.lifeline);
+export const lifelineUsed = (s: Pick<SessionState, "questions">) =>
+  s.questions.some((q) => q.lifeline);
 
 /**
  * The one lifeline: 30 more seconds on the open question, for a fixed cost in the odds. The
@@ -315,7 +364,12 @@ export function pullLifeline(s: SessionState, index: number, now: number): Resul
   if (lifelineUsed(s)) return fail("lifelineUsed");
   if (!acceptsLifeline(clockOf(open.q), s.settings, now)) return fail("tooLate");
   const questions = s.questions.map((q, i) => (i === index ? { ...q, lifeline: true } : q));
-  const event = makeEvent(s.events, { act: 2, kind: "lifeline", rawDelta: LIFELINE_DELTA, reason: copy.odds.lifeline });
+  const event = makeEvent(s.events, {
+    act: 2,
+    kind: "lifeline",
+    rawDelta: LIFELINE_DELTA,
+    reason: copy.odds.lifeline,
+  });
   return ok({ ...s, questions, events: [...s.events, event] });
 }
 
@@ -342,7 +396,7 @@ export function acceptAnswer(s: SessionState, index: number, text: string, now: 
 export function settleAnswer(
   s: SessionState,
   index: number,
-  scored: { score: unknown; reason: string } | null,
+  scored: { score: unknown; reason: string; followUp?: string | null } | null,
 ): Result {
   if (s.act !== "grilling") return fail("wrongAct");
   const answer = s.answers[index];
@@ -364,15 +418,64 @@ export function settleAnswer(
 
   const event = makeEvent(s.events, { act: 2, kind: "answer", rawDelta: score, reason });
   const answers = s.answers.map((a, i) => (i === index ? { ...a, score, reason } : a));
-  return ok({ ...s, answers, events: [...s.events, event] });
+  const questions = withFollowUp(
+    s.questions,
+    index,
+    answer.silent ? null : (scored?.followUp ?? null),
+  );
+  return ok({ ...s, questions, answers, events: [...s.events, event] });
 }
 
-/** Stores the deliberation, once, during act 3. */
-export function applyPanel(s: SessionState, panel: Panel): Result {
+/**
+ * After a vague answer, the same judge asks one short follow-up (a 45-second quick fact),
+ * straight after. Never a follow-up to a follow-up, and at most MAX_FOLLOW_UPS a session.
+ */
+export function withFollowUp(
+  questions: Question[],
+  index: number,
+  text: string | null,
+): Question[] {
+  const q = questions[index];
+  if (!text || !q || q.followUpOf !== undefined) return questions;
+  if (questions.filter((x) => x.followUpOf !== undefined).length >= MAX_FOLLOW_UPS)
+    return questions;
+  const followUp: Question = {
+    judge: q.judge,
+    text,
+    caught: null,
+    kind: "fact",
+    issuedAt: null,
+    followUpOf: index,
+    findingId: q.findingId ?? null,
+  };
+  return [...questions.slice(0, index + 1), followUp, ...questions.slice(index + 1)];
+}
+
+/**
+ * Stores the deliberation, once, during act 3, and with it the rubric's one odds event
+ * (lib/rubric.ts rubricDelta): the weighted score, mapped into a bounded move.
+ */
+export function applyPanel(
+  s: SessionState,
+  panel: Panel,
+  rubric: Rubric = rubricFor(s.eventSlug),
+): Result {
   if (s.act !== "deliberation") return fail("wrongAct");
   if (s.panel !== null) return fail("alreadyDeliberated");
+  const events = [...s.events];
+  if (panel.criteria?.length) {
+    const agg = aggregate(panel.criteria, rubric);
+    events.push(
+      makeEvent(events, {
+        act: 3,
+        kind: "rubric",
+        rawDelta: rubricDelta(agg),
+        reason: fill(copy.odds.rubric, { score: agg }),
+      }),
+    );
+  }
   // The file contents were only needed to write the review; comments keep their own excerpts.
-  return ok({ ...s, panel, sources: [] });
+  return ok({ ...s, panel, events, sources: [] });
 }
 
 export type Verdict = {
@@ -401,6 +504,8 @@ export type QuestionView = {
   /** The whole window, lifeline included, for the progress bar. */
   windowMs: number;
   lifeline: boolean;
+  /** A follow-up to the answer before it. */
+  followUp: boolean;
   answer: Omit<Answer, "receivedAt"> | null;
 };
 
@@ -441,7 +546,10 @@ export function toView(s: SessionState, now: number): SessionView {
       remainingMs: a ? null : clock.remainingMs,
       windowMs: clock.windowMs,
       lifeline: q.lifeline === true,
-      answer: a ? { text: a.text, silent: a.silent, late: a.late, score: a.score, reason: a.reason } : null,
+      followUp: q.followUpOf !== undefined,
+      answer: a
+        ? { text: a.text, silent: a.silent, late: a.late, score: a.score, reason: a.reason }
+        : null,
     });
   }
   return {
@@ -459,6 +567,6 @@ export function toView(s: SessionState, now: number): SessionView {
     lifelineAvailable: s.act === "grilling" && !lifelineUsed(s),
     panel: at >= ACTS.indexOf("deliberation") ? s.panel : null,
     verdict: at >= ACTS.indexOf("verdict") ? verdictOf(s) : null,
-    review: at >= ACTS.indexOf("verdict") ? reviewOf(s) : null,
+    review: at >= ACTS.indexOf("verdict") ? reviewOf(s, "owner") : null,
   };
 }

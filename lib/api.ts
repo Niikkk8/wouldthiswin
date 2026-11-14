@@ -24,8 +24,8 @@ const STATUS: Record<ErrorKey, number> = {
   network: 503,
   tooLate: 409,
   lifelineUsed: 409,
-  voiceUnavailable: 503,
-  voiceEmpty: 422,
+  eventClosed: 409,
+  invalidDevpost: 400,
 };
 
 /** An error response. Pass the session when there is one, so the client can resync to it. */

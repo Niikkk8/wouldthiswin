@@ -2,7 +2,15 @@
 // a QR code. Every number comes from the real odds engine; the fixture only stands in for
 // the model's output and the repo. The odds go 50 → 34 (scan) → 39 → 41 → 37 (answers).
 
-import { advance, applyPanel, applyScan, acceptAnswer, issueQuestion, newSession, settleAnswer } from "../session";
+import {
+  advance,
+  applyPanel,
+  applyScan,
+  acceptAnswer,
+  issueQuestion,
+  newSession,
+  settleAnswer,
+} from "../session";
 import type { Panel, Scan, SessionState } from "../session";
 
 export const DEMO_ID = "samplerun2";
@@ -41,6 +49,7 @@ export const DEMO_SCAN: Scan = {
       missing: null,
       searched: [],
       quote: "export async function joinQueue(clinicId: string, name: string) {",
+      line: 3,
     },
     {
       claim: "SMS alerts when your turn is close",
@@ -93,7 +102,10 @@ export const DEMO_SCAN: Scan = {
       kind: "fact",
     },
   ],
-  signals: { demo: { status: "loads", url: "https://queueless.vercel.app/" }, bulkFirstCommit: false },
+  signals: {
+    demo: { status: "loads", url: "https://queueless.vercel.app/" },
+    bulkFirstCommit: false,
+  },
   files: [
     "README.md",
     "package.json",
@@ -135,23 +147,84 @@ export const DEMO_ANSWERS = [
 export const DEMO_PANEL: Panel = {
   chat: [
     { judge: "tired", text: "the qr code thing. which one was that again." },
-    { judge: "engineer", text: "queue.ts is real. notify.ts logs \"turn close\" and stops. The SMS is a TODO." },
-    { judge: "investor", text: "Clinics paying per location is a real model. Two maybes is not traction." },
-    { judge: "engineer", text: "Credit for saying it straight. Most teams pretend the TODO isn't there." },
+    {
+      judge: "engineer",
+      text: 'queue.ts is real. notify.ts logs "turn close" and stops. The SMS is a TODO.',
+    },
+    {
+      judge: "investor",
+      text: "Clinics paying per location is a real model. Two maybes is not traction.",
+    },
+    {
+      judge: "engineer",
+      text: "Credit for saying it straight. Most teams pretend the TODO isn't there.",
+    },
     { judge: "tired", text: "they explained the stack when i asked what it is. classic." },
   ],
   oneLiner: "the one that put the waiting room on a QR code",
+  strongAnswers: [
+    [
+      "Name the SMS provider you'd wire in, and where: onTurnClose in server/notify.ts.",
+      "Say what's real today: the QR join and the live queue.",
+    ],
+    [
+      "Name the buyer: the clinic, per location.",
+      "Give a price a clinic manager would sign off on.",
+    ],
+    [
+      "One sentence: a clinic's waiting room on a QR code.",
+      "Say who it's for before how it's built.",
+    ],
+  ],
+  // Weighted to 5.1 of 10: a middling sheet, so the rubric leaves the odds at 37.
+  criteria: [
+    {
+      key: "technical",
+      score: 4,
+      reason: "Joining the queue is real; the SMS alert and offline mode aren't in the code yet.",
+      findings: ["claim-1", "claim-2"],
+      source: "panel",
+    },
+    {
+      key: "demo",
+      score: 7,
+      reason: "The demo loads and the QR join works on it.",
+      findings: ["demo"],
+      source: "panel",
+    },
+    {
+      key: "impact",
+      score: 5,
+      reason: "Clinics paying per location is a real buyer, but there's no pilot yet.",
+      findings: [],
+      source: "panel",
+    },
+    {
+      key: "pitch",
+      score: 4,
+      reason: "Asked what it is, they described the stack instead of the waiting room.",
+      findings: [],
+      source: "panel",
+    },
+    {
+      key: "defense",
+      score: 6,
+      reason: "They owned the missing SMS and said what they'd wire next.",
+      findings: ["claim-2"],
+      source: "panel",
+    },
+  ],
   fixes: [
     "Wire Twilio into onTurnClose in server/notify.ts and demo a real text.",
     "Replace the flat six minutes in estimateWait with the clinic's real pace.",
-    "Cut \"works offline\" from the README until there's a service worker.",
+    'Cut "works offline" from the README until there\'s a service worker.',
   ],
   reviews: {
     engineer: {
       status: "changesRequested",
       comment: {
         file: "server/notify.ts",
-        excerpt: "  // TODO: send the SMS\n  console.log(\"turn close\", ticket.id);",
+        excerpt: '  // TODO: send the SMS\n  console.log("turn close", ticket.id);',
         startLine: 3,
         body: "The headline feature is a log line. Send one real text before the demo.",
       },
@@ -177,6 +250,23 @@ export const DEMO_PANEL: Panel = {
   },
 };
 
+/** One scripted session: the repo, the model's output, and what the team answers. */
+export type DemoFixture = {
+  id: string;
+  repo: string;
+  scan: Scan;
+  answers: readonly { text: string; score: number; reason: string }[];
+  panel: Panel;
+};
+
+export const SAMPLE: DemoFixture = {
+  id: DEMO_ID,
+  repo: DEMO_REPO,
+  scan: DEMO_SCAN,
+  answers: DEMO_ANSWERS,
+  panel: DEMO_PANEL,
+};
+
 const T0 = Date.UTC(2026, 10, 7, 18, 0, 0);
 
 function must(r: ReturnType<typeof applyScan>): SessionState {
@@ -185,17 +275,26 @@ function must(r: ReturnType<typeof applyScan>): SessionState {
 }
 
 /** The sample session at each point it can be shown from. */
-export type DemoAt = "start" | "scanned" | "grilling" | "asking" | "answered" | "deliberation" | "deliberated" | "verdict" | "share";
+export type DemoAt =
+  | "start"
+  | "scanned"
+  | "grilling"
+  | "asking"
+  | "answered"
+  | "deliberation"
+  | "deliberated"
+  | "verdict"
+  | "share";
 
-export function demoState(at: DemoAt, now = Date.now()): SessionState {
-  let s = newSession(DEMO_ID, DEMO_REPO);
+export function demoState(at: DemoAt, now = Date.now(), f: DemoFixture = SAMPLE): SessionState {
+  let s = newSession(f.id, f.repo);
   if (at === "start") return s;
-  s = must(applyScan(s, DEMO_SCAN));
+  s = must(applyScan(s, f.scan));
   if (at === "scanned") return s;
   s = must(advance(s, "scan"));
   if (at === "grilling") return s;
   if (at === "asking") return must(issueQuestion(s, 0, now));
-  DEMO_ANSWERS.forEach((a, i) => {
+  f.answers.forEach((a, i) => {
     s = must(issueQuestion(s, i, T0 + i * 60_000));
     s = must(acceptAnswer(s, i, a.text, T0 + i * 60_000 + 12_000));
     s = must(settleAnswer(s, i, { score: a.score, reason: a.reason }));
@@ -203,7 +302,7 @@ export function demoState(at: DemoAt, now = Date.now()): SessionState {
   if (at === "answered") return s;
   s = must(advance(s, "grilling"));
   if (at === "deliberation") return s;
-  s = must(applyPanel(s, DEMO_PANEL));
+  s = must(applyPanel(s, f.panel));
   if (at === "deliberated") return s;
   s = must(advance(s, "deliberation"));
   if (at === "verdict") return s;

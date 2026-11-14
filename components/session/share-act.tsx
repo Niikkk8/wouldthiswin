@@ -1,6 +1,7 @@
 "use client";
 
-import { Check, Copy, Download, ExternalLink } from "lucide-react";
+import { Download } from "lucide-react";
+import { CopyButton } from "@/components/copy-button";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { REPO_FOCUS } from "@/components/landing/repo-form";
@@ -17,16 +18,17 @@ import type { SessionView } from "@/lib/session";
 import { logShare } from "@/lib/share-events";
 import {
   SITE_URL,
-  badgeMarkdown,
-  badgePath,
   captionFor,
   imageFileName,
   imagePath,
-  linkedInUrl,
   postToXUrl,
   reviewUrl,
+  shareText,
 } from "@/lib/site";
 import { useDesktop } from "@/lib/use-desktop";
+import { BadgeSnippet } from "@/components/share/badge-snippet";
+import { ShareLinks } from "@/components/share/share-links";
+import { VisibilityPanel } from "@/components/share/visibility-panel";
 import { useReducedMotion } from "@/lib/use-reduced-motion";
 import { ReReview } from "@/components/review/re-review";
 import { ActTitle } from "./act-parts";
@@ -34,31 +36,17 @@ import { ActionBar } from "./action-bar";
 
 const S = copy.acts.share;
 
-function CopyButton({ text, label, onCopied }: { text: string; label: string; onCopied?: () => void }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className={cn(buttonVariants({ variant: "secondary" }), "h-10 shrink-0 gap-2 px-3 text-[14px]")}
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setCopied(true);
-          onCopied?.();
-          setTimeout(() => setCopied(false), 1600);
-        } catch {
-          setCopied(false);
-        }
-      }}
-      aria-label={`${S.copy}: ${label}`}
-    >
-      {copied ? <Check aria-hidden size={16} strokeWidth={1.75} /> : <Copy aria-hidden size={16} strokeWidth={1.75} />}
-      <span aria-live="polite">{copied ? S.copied : S.copy}</span>
-    </button>
-  );
-}
-
-function Field({ label, note, value, children }: { label: string; note: string; value: string; children?: React.ReactNode }) {
+function Field({
+  label,
+  note,
+  value,
+  children,
+}: {
+  label: string;
+  note: string;
+  value: string;
+  children?: React.ReactNode;
+}) {
   return (
     <section className="min-w-0">
       <h2 className="label-mono uppercase">{label}</h2>
@@ -67,7 +55,7 @@ function Field({ label, note, value, children }: { label: string; note: string; 
         <code className="flex min-w-0 flex-1 items-center overflow-x-auto rounded-control border border-border bg-surface px-3 py-2 font-mono text-[13px] whitespace-nowrap text-text-muted">
           {value}
         </code>
-        <CopyButton text={value} label={label} />
+        <CopyButton value={value} label={label} />
       </div>
       <p className="label-mono mt-2">{note}</p>
     </section>
@@ -98,9 +86,22 @@ function useFit(format: PostFormat) {
 }
 
 /** The image people will post: the real PNG, or for the sample, the same card drawn in the page. */
-function Preview({ review, format, sample }: { review: Review; format: PostFormat; sample: boolean }) {
+function Preview({
+  review,
+  format,
+  sample,
+}: {
+  review: Review;
+  format: PostFormat;
+  sample: boolean;
+}) {
   const { ref, w, h } = useFit(format);
-  const alt = fill(S.imageAlt, { repo: review.repo, odds: review.odds, tier: copy.tiers[review.tier], oneLiner: review.oneLiner });
+  const alt = fill(S.imageAlt, {
+    repo: review.repo,
+    odds: review.odds,
+    tier: copy.tiers[review.tier],
+    oneLiner: review.oneLiner,
+  });
   return (
     <div ref={ref} className="mt-4 w-full">
       {w > 0 &&
@@ -124,9 +125,19 @@ function Preview({ review, format, sample }: { review: Review; format: PostForma
   );
 }
 
-function FormatPicker({ format, onChange }: { format: PostFormat; onChange: (f: PostFormat) => void }) {
+function FormatPicker({
+  format,
+  onChange,
+}: {
+  format: PostFormat;
+  onChange: (f: PostFormat) => void;
+}) {
   return (
-    <div role="group" aria-label={S.formatsLabel} className="inline-flex rounded-control border border-border-strong p-1">
+    <div
+      role="group"
+      aria-label={S.formatsLabel}
+      className="inline-flex rounded-control border border-border-strong p-1"
+    >
       {POST_FORMATS.map((f) => (
         <button
           key={f}
@@ -179,13 +190,31 @@ function downloadFile(file: File) {
  * session the images are drawn from the fixture and nothing links to a review that doesn't
  * exist. `phone` is the page the QR code opens: the same screen for whoever holds the link.
  */
-export function ShareScreen({ review: r, demo = false, phone = false }: { review: Review; demo?: boolean; phone?: boolean }) {
+export function ShareScreen({
+  review: r,
+  demo = false,
+  phone = false,
+  drawCards = false,
+}: {
+  review: Review;
+  demo?: boolean;
+  phone?: boolean;
+  /** Dev capture only: draw the cards in the page, since no stored review backs the image route. */
+  drawCards?: boolean;
+}) {
   const reduce = useReducedMotion();
   const desktop = useDesktop();
   const [format, setFormat] = useState<PostFormat>("landscape");
+  const [visibility, setVisibility] = useState({ shareable: r.shareable, listed: r.listed });
+  // Nothing that points at the verdict link appears until the owner turns the link on.
+  const shared = visibility.shareable;
   const getFile = useImageFiles(r, !demo && !desktop, format);
-  const caption = captionFor(r);
-  const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => SITE_URL);
+  const caption = shared ? captionFor(r) : shareText(r);
+  const origin = useSyncExternalStore(
+    noSubscribe,
+    () => window.location.origin,
+    () => SITE_URL,
+  );
 
   const shareImage = async () => {
     logShare(r.id, { kind: "share_image", format });
@@ -219,9 +248,13 @@ export function ShareScreen({ review: r, demo = false, phone = false }: { review
         >
           <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
             <FormatPicker format={format} onChange={setFormat} />
-            {demo ? <SampleTag>{copy.demo.sampleImages}</SampleTag> : <p className="label-mono">{S.formatNotes[format]}</p>}
+            {demo ? (
+              <SampleTag>{copy.demo.sampleImages}</SampleTag>
+            ) : (
+              <p className="label-mono">{S.formatNotes[format]}</p>
+            )}
           </div>
-          <Preview review={r} format={format} sample={demo} />
+          <Preview review={r} format={format} sample={demo || drawCards} />
         </motion.section>
 
         <motion.div
@@ -234,19 +267,21 @@ export function ShareScreen({ review: r, demo = false, phone = false }: { review
             <p className="text-[20px] leading-snug font-bold">{copy.demo.shareNote}</p>
           ) : (
             <>
-              {/* Desktop posting; on a phone the share sheet covers all of it. */}
+              {!phone && <VisibilityPanel id={r.id} value={visibility} onChange={setVisibility} />}
+              {shared ? (
+                <ShareLinks
+                  review={r}
+                  onShare={(kind) => {
+                    if (kind === "x") logShare(r.id, { kind: "x_clicked" });
+                    if (kind === "linkedin") logShare(r.id, { kind: "linkedin_clicked" });
+                  }}
+                />
+              ) : (
+                <p className="text-[15px] leading-snug text-text-muted">{S.visibility.off}</p>
+              )}
+              {/* Desktop downloads; on a phone the share sheet covers it. */}
               <section className="grid gap-3 max-lg:hidden">
-                <a
-                  href={linkedInUrl(r.id)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => logShare(r.id, { kind: "linkedin_clicked" })}
-                  className={cn(buttonVariants({ variant: "secondary" }), "w-full")}
-                >
-                  {S.postLinkedIn}
-                  <ExternalLink aria-hidden size={16} strokeWidth={1.75} />
-                </a>
-                <h2 className="label-mono mt-4 uppercase">{S.downloads}</h2>
+                <h2 className="label-mono uppercase">{S.downloads}</h2>
                 <div className="grid grid-cols-3 gap-2">
                   {POST_FORMATS.map((f) => (
                     <a
@@ -255,7 +290,10 @@ export function ShareScreen({ review: r, demo = false, phone = false }: { review
                       download={imageFileName(r, f)}
                       onClick={() => logShare(r.id, { kind: "download", format: f })}
                       aria-label={fill(S.downloadFormat, { format: S.formats[f] })}
-                      className={cn(buttonVariants({ variant: "secondary", size: "sm" }), "gap-1.5 px-3 text-[14px]")}
+                      className={cn(
+                        buttonVariants({ variant: "secondary", size: "sm" }),
+                        "gap-1.5 px-3 text-[14px]",
+                      )}
                     >
                       <Download aria-hidden size={16} strokeWidth={1.75} />
                       {S.formats[f]}
@@ -270,11 +308,15 @@ export function ShareScreen({ review: r, demo = false, phone = false }: { review
                   {caption}
                 </p>
                 <div className="mt-2">
-                  <CopyButton text={caption} label={S.captionLabel} onCopied={() => logShare(r.id, { kind: "caption_copied" })} />
+                  <CopyButton
+                    value={caption}
+                    label={S.captionLabel}
+                    onCopied={() => logShare(r.id, { kind: "caption_copied" })}
+                  />
                 </div>
               </section>
 
-              {!phone && (
+              {!phone && shared && (
                 <section className="flex items-center gap-5 max-lg:hidden">
                   <QrCode text={`${origin}/s/${r.id}/share`} label={S.qrNote} />
                   <div>
@@ -284,11 +326,12 @@ export function ShareScreen({ review: r, demo = false, phone = false }: { review
                 </section>
               )}
 
-              <Field label={S.link} note={S.linkNote} value={reviewUrl(r.id)} />
-              <Field label={S.badge} note={S.badgeNote} value={badgeMarkdown(r.id)}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={badgePath(r.id)} alt={`would this win: ${r.odds}% ${copy.tiers[r.tier]}`} height={20} className="mt-3 h-5 w-auto" />
-              </Field>
+              {shared && (
+                <>
+                  <Field label={S.link} note={S.linkNote} value={reviewUrl(r.id)} />
+                  <BadgeSnippet repo={r.repo} id={r.id} />
+                </>
+              )}
             </>
           )}
         </motion.div>
@@ -299,7 +342,8 @@ export function ShareScreen({ review: r, demo = false, phone = false }: { review
       ) : desktop ? (
         <ActionBar
           label={S.postX}
-          ready
+          ready={shared}
+          status={S.visibility.off}
           onNext={() => {
             logShare(r.id, { kind: "x_clicked" });
             window.open(postToXUrl(r), "_blank", "noopener,noreferrer");
@@ -313,11 +357,19 @@ export function ShareScreen({ review: r, demo = false, phone = false }: { review
 }
 
 /** After act 4. */
-export function ShareAct({ view, demo = false }: { view: SessionView; demo?: boolean }) {
+export function ShareAct({
+  view,
+  demo = false,
+  drawCards = false,
+}: {
+  view: SessionView;
+  demo?: boolean;
+  drawCards?: boolean;
+}) {
   if (!view.review) return null;
   return (
     <>
-      <ShareScreen review={view.review} demo={demo} />
+      <ShareScreen review={view.review} demo={demo} drawCards={drawCards} />
       {!demo && <ReReview id={view.review.id} repo={view.review.repo} className="mt-12" />}
     </>
   );

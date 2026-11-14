@@ -11,12 +11,11 @@ import {
   issueQuestion,
   pullLifeline,
   settleAnswer,
-  startRecording,
   toView,
   type Result,
   type SessionState,
 } from "../session";
-import { DEMO_ANSWERS, DEMO_PANEL, DEMO_SCAN } from "./fixture";
+import { SAMPLE, type DemoFixture } from "./fixture";
 
 /** Mirrors SessionShell's Transport: what the server would have answered. */
 export type DemoAction =
@@ -25,24 +24,23 @@ export type DemoAction =
   | { action: "show"; question: number }
   | { action: "answer"; question: number; text: string }
   | { action: "deliberate" }
-  | { action: "lifeline"; question: number }
-  | { action: "recording"; question: number };
+  | { action: "lifeline"; question: number };
 
 export type TransportResult = { status: number; body: Record<string, unknown> };
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The scan as the server streams it, a little faster. */
-const SCAN_STEPS: ScanProgress[] = [
-  { type: "repo", files: DEMO_SCAN.files.length },
-  { type: "claims", claims: DEMO_SCAN.claims.map((c) => c.claim) },
-  ...DEMO_SCAN.sources.flatMap((s): ScanProgress[] => [
+const scanSteps = (scan: DemoFixture["scan"]): ScanProgress[] => [
+  { type: "repo", files: scan.files.length },
+  { type: "claims", claims: scan.claims.map((c) => c.claim) },
+  ...scan.sources.flatMap((s): ScanProgress[] => [
     { type: "reading", path: s.path },
     { type: "read", path: s.path, ok: true },
   ]),
   { type: "reading", path: "app/layout.tsx" },
   { type: "read", path: "app/layout.tsx", ok: true },
-  { type: "checking", claims: DEMO_SCAN.claims.length },
+  { type: "checking", claims: scan.claims.length },
 ];
 
 export type DemoTimings = { scanStepMs: number; thinkMs: number; deliberateMs: number };
@@ -54,27 +52,40 @@ export const DEMO_TIMINGS: DemoTimings = { scanStepMs: 420, thinkMs: 900, delibe
  */
 export function demoTransport(
   initial: SessionState,
-  { timings = DEMO_TIMINGS, onChange }: { timings?: DemoTimings; onChange?: (s: SessionState) => void } = {},
+  {
+    timings = DEMO_TIMINGS,
+    onChange,
+    fixture = SAMPLE,
+  }: {
+    timings?: DemoTimings;
+    onChange?: (s: SessionState) => void;
+    fixture?: DemoFixture;
+  } = {},
 ) {
   let state = initial;
   const view = () => toView(state, Date.now());
   const apply = (r: Result): TransportResult => {
-    if (!r.ok) return { status: 409, body: { error: "stale", message: copy.errors.stale, view: view() } };
+    if (!r.ok)
+      return { status: 409, body: { error: "stale", message: copy.errors.stale, view: view() } };
     state = r.session;
     onChange?.(state);
     return { status: 200, body: { view: view() } };
   };
 
-  return async (_id: string, a: DemoAction, onProgress?: (p: ScanProgress) => void): Promise<TransportResult> => {
+  return async (
+    _id: string,
+    a: DemoAction,
+    onProgress?: (p: ScanProgress) => void,
+  ): Promise<TransportResult> => {
     switch (a.action) {
       case "scan":
         if (state.claims === null) {
-          for (const p of SCAN_STEPS) {
+          for (const p of scanSteps(fixture.scan)) {
             await wait(timings.scanStepMs);
             onProgress?.(p);
           }
           await wait(timings.scanStepMs);
-          return apply(applyScan(state, DEMO_SCAN));
+          return apply(applyScan(state, fixture.scan));
         }
         return { status: 200, body: { view: view() } };
       case "advance":
@@ -85,17 +96,17 @@ export function demoTransport(
         const accepted = apply(acceptAnswer(state, a.question, a.text, Date.now()));
         if (accepted.status !== 200) return accepted;
         await wait(timings.thinkMs);
-        const scored = DEMO_ANSWERS[a.question];
-        return apply(settleAnswer(state, a.question, { score: scored.score, reason: scored.reason }));
+        const scored = fixture.answers[a.question];
+        return apply(
+          settleAnswer(state, a.question, { score: scored.score, reason: scored.reason }),
+        );
       }
       case "lifeline":
         return apply(pullLifeline(state, a.question, Date.now()));
-      case "recording":
-        return apply(startRecording(state, a.question, Date.now()));
       case "deliberate":
         if (state.panel) return { status: 200, body: { view: view() } };
         await wait(timings.deliberateMs);
-        return apply(applyPanel(state, DEMO_PANEL));
+        return apply(applyPanel(state, fixture.panel));
     }
   };
 }
