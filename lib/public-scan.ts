@@ -1,4 +1,4 @@
-// The public scan behind the CLI (`npx wouldthiswin owner/repo`): the deterministic checks and
+// The public scan behind the CLI (`npx wouldthiswin owner/repo`) and the home page's quick scan: the deterministic checks and
 // claim extraction on a public repo, no grilling. Cached by repo, commit and scan version; a
 // fresh scan counts toward 3 per IP per day. Only public findings ever leave the server.
 
@@ -9,6 +9,7 @@ import { extractClaims, type ClaimCategory } from "./evidence/extract";
 import { claimSources } from "./evidence/sources";
 import { publicFindings, type Finding } from "./findings";
 import { fetchLatestSha, fetchRepoData, type RepoRef } from "./github";
+import { limitsFromEnv } from "./limits";
 import { log } from "./log";
 import { newUsage, usdOf, type Usage } from "./model";
 import { deterministicChecks } from "./scan";
@@ -81,6 +82,12 @@ async function freshToday(ipHash: string): Promise<number> {
   return count ?? 0;
 }
 
+async function overDailySpend(): Promise<boolean> {
+  const { data, error } = await db().rpc("daily_spend_usd");
+  if (error) throw error;
+  return Number(data) >= limitsFromEnv().spendUsd;
+}
+
 async function logUsage(usage: Usage) {
   if (!usage.calls.length) return;
   const { error } = await db()
@@ -111,6 +118,8 @@ export async function publicScan(ref: RepoRef, ipHash: string): Promise<PublicSc
   const hit = await cached(repo, sha);
   if (hit) return { kind: "ok", report: hit, cached: true };
   if ((await freshToday(ipHash)) >= PUBLIC_SCAN_LIMIT) return { kind: "limited" };
+  // The same daily model budget that stops new sessions also stops new scans.
+  if (await overDailySpend()) return { kind: "limited" };
 
   const raw = await fetchRepoData(ref.url);
   const usage = newUsage();

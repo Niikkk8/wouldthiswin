@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { SampleTag } from "@/components/landing/sample-tag";
 import { OddsDelta } from "@/components/review/rejudge-delta";
-import { projectName } from "@/components/review/review-parts";
+import { projectName } from "@/lib/project-name";
 import { BadgeSnippet } from "@/components/share/badge-snippet";
 import { ShareLinks } from "@/components/share/share-links";
 import { VerdictSummary } from "@/components/share/verdict-summary";
@@ -11,6 +12,7 @@ import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { buttonVariants } from "@/components/ui/button";
 import { copy } from "@/lib/copy";
+import { DEMO_ID } from "@/lib/demo/fixture";
 import { loadPublicReview } from "@/lib/session-store";
 import { SITE_URL, shareText, verdictPath } from "@/lib/site";
 
@@ -54,6 +56,11 @@ async function Verdict({ params }: { params: PageProps<"/v/[id]">["params"] }) {
     <div className="flex min-h-dvh flex-col">
       <SiteHeader repo={review.repo} />
       <main id="main" tabIndex={-1} className="page-x flex-1 pb-16 lg:pb-20">
+        {id === DEMO_ID && (
+          <div className="pt-6">
+            <SampleTag>{copy.demo.label}</SampleTag>
+          </div>
+        )}
         <VerdictSummary
           review={review}
           delta={

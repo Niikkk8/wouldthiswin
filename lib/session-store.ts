@@ -19,6 +19,7 @@ import { log } from "./log";
 import type { Usage } from "./model";
 import { isCachedScan, type CacheKey, type CachedScan } from "./scan-cache";
 import { currentOdds } from "./odds";
+import { DEMO_ID, demoState } from "./demo/fixture";
 import { reviewOf, type Review } from "./review";
 import {
   newSession,
@@ -522,6 +523,8 @@ export async function loadReviewForImage(
  * public findings. Null until act 4, and null while sharing is off.
  */
 export async function loadPublicReview(id: string): Promise<Review | null> {
+  // The sample's verdict lives in the code, not the database: the home page's badge links to it.
+  if (id === DEMO_ID) return reviewOf(demoState("verdict", 0));
   if (!ID_RE.test(id)) return null;
   const { data, error } = await db()
     .from("sessions")

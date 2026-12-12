@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { cn } from "cn";
-import { projectName } from "@/components/review/review-parts";
+import { projectName } from "@/lib/project-name";
 import { copy, fill } from "@/lib/copy";
 import { boardMinEntries } from "@/lib/board";
 import { allEvents } from "@/lib/events";

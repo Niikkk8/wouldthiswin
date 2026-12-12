@@ -10,8 +10,6 @@ import { useReducedMotion } from "@/lib/use-reduced-motion";
 
 export const ICON = 1.75;
 
-export const projectName = (repo: string) => repo.split("/").pop() ?? repo;
-
 /** A review shown as a still: no entrance, so its text is visible in the server HTML. */
 export const Still = createContext(false);
 

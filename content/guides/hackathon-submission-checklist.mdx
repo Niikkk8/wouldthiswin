@@ -2,7 +2,8 @@ export const meta = {
   title: "Hackathon submission checklist: what to check first",
   description: "What to check in the hour before you submit a hackathon project: the demo link, the README, secrets, setup steps, the video and the claims you make.",
   date: "2026-11-14",
-  draft: true,
+  draft: false,
+  updated: "2026-12-12",
   related: ["hackathon-readme-template", "hackathon-demo-video-script"],
 };
 
@@ -22,8 +23,6 @@ Delete anything the code doesn't do yet. A judge who finds one claim that isn't 
 
 Search the repo for `sk-`, `AKIA`, `ghp_` and `-----BEGIN` before you push the final commit. A committed `.env` file is worse than it looks: deleting it later doesn't remove it from git history, so rotate any key it ever held. Add `.env` to `.gitignore` and ship a `.env.example` with every variable name and no values.
 
-[NIKET: if you've seen a team lose time to a leaked key during an event, one sentence on it.]
-
 ## Can someone else run it?
 
 Commit the lockfile. Make sure every command in the README exists in `package.json`. List every environment variable the code reads. A judge who tries to run it and hits an error in the first command marks the project as unfinished.
@@ -34,7 +33,7 @@ Record two minutes that show the project running, start to finish. Upload it som
 
 ## Can you answer the obvious questions?
 
-Practise saying what it is in one sentence, who it's for, which part is yours and which is a library, and what breaks first. Judges ask these at nearly every event [VERIFY: or reword as "in most rooms" if there's no source].
+Practise saying what it is in one sentence, who it's for, which part is yours and which is a library, and what breaks first. Expect to be asked all of them.
 
 ## How can you run the whole check at once?
 

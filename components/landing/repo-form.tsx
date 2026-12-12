@@ -70,6 +70,7 @@ export function RepoForm({
   });
   const [devpostInvalid, setDevpostInvalid] = useState(false);
   const [entered, setEntered] = useState<string[]>([]);
+  const [scanning, setScanning] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -91,9 +92,36 @@ export function RepoForm({
     };
   }, [id]);
 
+  /** The checks and the claims only, no session: the same scan the CLI runs. */
+  async function quickScan() {
+    if (pending || scanning) return;
+    if (!parseRepoUrl(repo)) {
+      setInvalid(true);
+      toast.error(copy.errors.invalidUrl);
+      input.current?.focus();
+      return;
+    }
+    setScanning(true);
+    try {
+      const res = await fetch("/api/public/scan", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ repo: repo.trim() }),
+      });
+      const data = (await res.json()) as { id?: string; message?: string };
+      if (res.ok && data.id) return router.push(`/r/${data.id}`);
+      toast.error(
+        res.status === 429 ? copy.landing.quickLimit : (data.message ?? copy.errors.judgeFailed),
+      );
+    } catch {
+      toast.error(copy.errors.network);
+    }
+    setScanning(false);
+  }
+
   async function start(e: React.FormEvent) {
     e.preventDefault();
-    if (pending) return;
+    if (pending || scanning) return;
     if (!parseRepoUrl(repo)) {
       setInvalid(true);
       toast.error(copy.errors.invalidUrl);
@@ -158,6 +186,18 @@ export function RepoForm({
       <p id={ids.note} className="mt-3 text-[14px] text-text-muted">
         {copy.landing.underButton}
       </p>
+      {/* An event's repos go through the panel, so the shortcut is the home page's only. */}
+      {!eventSlug && (
+        <button
+          type="button"
+          onClick={quickScan}
+          disabled={pending || scanning}
+          aria-live="polite"
+          className="mt-3 cursor-pointer text-[15px] font-bold underline decoration-1 underline-offset-[6px] hover:text-text-muted disabled:cursor-wait disabled:text-text-subtle"
+        >
+          {scanning ? copy.landing.quickScanning : copy.landing.quickScan}
+        </button>
+      )}
       {/* A native disclosure: it opens even before React has hydrated. */}
       <details
         className="group mt-4"

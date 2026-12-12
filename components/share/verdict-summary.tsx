@@ -1,5 +1,6 @@
 import { cn } from "cn";
-import { StatusPill, projectName } from "@/components/review/review-parts";
+import { StatusPill } from "@/components/review/review-parts";
+import { projectName } from "@/lib/project-name";
 import { Avatar } from "@/components/session/deliberation-act";
 import { copy, fill } from "@/lib/copy";
 import { CRITERION_MAX } from "@/lib/rubric";

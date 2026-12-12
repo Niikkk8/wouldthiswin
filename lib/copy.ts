@@ -21,7 +21,7 @@ export const copy = {
     subhead:
       "Paste your hackathon repo. Get scanned, get grilled by three judges, and watch your odds move live.",
     moment: {
-      label: "Sample",
+      label: "Sample, made-up project",
       describe:
         "A sample moment from the panel, on a made-up project: the Engineer asks which file sends the SMS alerts the README promises and the odds fall from 50% to 31%; the Investor asks who pays and they rise to 36%; the Tired Judge wakes up and asks for the one-sentence version.",
       paysReason: "Clinics pay per location",
@@ -49,7 +49,7 @@ export const copy = {
     },
     walkAway: {
       heading: "What you walk away with",
-      lede: "From the same sample session.",
+      lede: "From the same sample session. Honorable mention means odds of 30% or better: a serious entry, short of the top three.",
       review: "The review",
       badge: "The README badge",
       badgeNote: "Paste it into your README. It links to the review.",
@@ -77,7 +77,10 @@ export const copy = {
     placeholder: "github.com/you/your-project",
     button: "Face the panel",
     starting: "Finding a panel",
-    underButton: "About 6 minutes. 3 questions, typed or spoken. Free, no sign-up.",
+    underButton: "Public repos only. About 6 minutes, 3 questions, typed or spoken. Free, no sign-up.",
+    quickScan: "Just scan it (30 seconds, no questions)",
+    quickScanning: "Scanning your repo",
+    quickLimit: "No more quick scans today. Come back tomorrow.",
     prefs: {
       toggle: "Accessibility",
       extended: "Extended time",
@@ -803,8 +806,9 @@ export const copy = {
     metaTitle: "Repo check",
     eyebrow: "Repo check",
     commit: "At commit {sha}",
-    cta: "Get grilled on this repo",
+    cta: "Now face the panel",
     findings: "{n} things to fix",
+    noneShort: "Nothing to fix from the checks",
     none: "The checks found nothing to fix. The judges will still have questions.",
     claims: "{n} claims the judges would check",
     claimsNote: "Not verified yet: a full session checks each one against the code.",
@@ -957,6 +961,7 @@ export const copy = {
     yourTurn: "Face the panel with your repo",
     shareNote: "Your link and badge show up here after your own session.",
     sampleImages: "Sample images",
+    verdictLink: "Read the sample verdict",
   },
   footer: {
     builtBy: "Built by",

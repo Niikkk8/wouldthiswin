@@ -13,7 +13,7 @@ const Body = z.object({ repo: z.string().min(3).max(300) });
 
 /**
  * POST {repo}: "owner/repo" or a GitHub URL. Public repos only. Returns the report and the
- * link to get grilled on it. Used by the CLI; no cookies, no session.
+ * link to get grilled on it. Used by the CLI and the home page; no cookies, no session.
  */
 export async function POST(req: Request) {
   const parsed = Body.safeParse(await req.json().catch(() => null));

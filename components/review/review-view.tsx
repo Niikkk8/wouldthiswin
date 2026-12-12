@@ -14,7 +14,8 @@ import { FixList } from "./fix-list";
 import { JudgingSheet } from "./judging-sheet";
 import { PitchTools } from "./pitch-tools";
 import { Practice } from "./practice";
-import { ICON, Lines, Rise, StatusPill, Still, projectName } from "./review-parts";
+import { ICON, Lines, Rise, StatusPill, Still } from "./review-parts";
+import { projectName } from "@/lib/project-name";
 import { RubricBreakdown } from "./rubric-breakdown";
 import { SinceLast } from "./since-last";
 
