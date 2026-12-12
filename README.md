@@ -2,7 +2,7 @@
 
 A pre-flight check for hackathon projects: three AI judges check your repo's claims against its code, grill you, and return a verdict as a code review.
 
-<!-- GIF slot: docs/demo.gif (the README loop from the video project's out/ folder) -->
+![The scan tracing each claim in a sample repo while the odds fall](docs/demo.gif)
 
 Live at [wouldthiswin.com](https://wouldthiswin.com).
 
