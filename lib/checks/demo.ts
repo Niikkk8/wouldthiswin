@@ -43,7 +43,9 @@ export function demoCandidates(input: {
       /^https?:\/\//i.test(input.homepage) ? input.homepage : `https://${input.homepage}`,
     );
   for (const l of input.devpostLinks) if (!/github\.com|devpost\.com/i.test(l)) urls.push(l);
-  return [...new Set(urls)]
+  // "site.com" and "Site.com/" are one demo, not two findings.
+  const key = (u: string) => u.toLowerCase().replace(/\/+$/, "");
+  return [...new Map(urls.map((u) => [key(u), u])).values()]
     .filter(
       (u) => !/github\.com|shields\.io|badge|youtube\.com|youtu\.be|loom\.com|vimeo\.com/i.test(u),
     )
@@ -62,6 +64,11 @@ const words = (s: string) =>
       .split(/[^a-z0-9]+/)
       .filter((w) => w.length > 2),
   );
+
+/** "Would This Win?" names the repo "wouldthiswin": spacing and punctuation don't count. */
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+const namesProject = (title: string, name: string) =>
+  squash(title).includes(squash(name)) || [...words(name)].some((w) => words(title).has(w));
 
 const D = copy.checks.demo;
 
@@ -134,7 +141,7 @@ export function demoFindings(
         fix: D.titleFix,
         effort: "5m",
       });
-    } else if (title && projectName && ![...words(projectName)].some((w) => words(title).has(w))) {
+    } else if (title && projectName && !namesProject(title, projectName)) {
       add(url, {
         outcome: "warn",
         severity: "minor",

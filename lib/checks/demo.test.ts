@@ -79,6 +79,23 @@ describe("what a judge would see", () => {
     );
   });
 
+  test("a spaced-out title still names the project", () => {
+    const f = demoFindings(
+      [{ url: "https://a.app", page: page({ body: "<title>Would This Win? AI judge</title>" }) }],
+      "wouldthiswin",
+    );
+    assert.deepEqual(f, []);
+  });
+
+  test("one demo written two ways is checked once", () => {
+    const urls = demoCandidates({
+      readme: "Live at [wouldthiswin.com](https://wouldthiswin.com).",
+      homepage: "https://wouldthiswin.com/",
+      devpostLinks: [],
+    });
+    assert.equal(urls.length, 1);
+  });
+
   test("localhost links are never fetched", async () => {
     const asked: string[] = [];
     await checkDemos(["http://localhost:5173"], async (u) => (asked.push(u), page({})), "x");
