@@ -183,9 +183,10 @@ export function RepoForm({
           {pending ? copy.landing.starting : copy.landing.button}
         </Button>
       </div>
-      <p id={ids.note} className="mt-3 text-[14px] text-text-muted">
-        {copy.landing.underButton}
+      <p id={ids.note} className="mt-3 text-[15px] font-bold">
+        {copy.landing.publicOnly}
       </p>
+      <p className="mt-1 text-[14px] text-text-muted">{copy.landing.underButton}</p>
       {/* An event's repos go through the panel, so the shortcut is the home page's only. */}
       {!eventSlug && (
         <button

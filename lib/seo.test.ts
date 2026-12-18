@@ -91,3 +91,17 @@ describe("guide drafts", () => {
     }
   });
 });
+
+describe("public repos notice", () => {
+  test("the landing form says public repos only before the commitment, without em dashes", () => {
+    assert.match(copy.landing.publicOnly, /^Public repos only\./);
+    assert.ok(!copy.landing.publicOnly.includes("—"));
+    assert.ok(copy.landing.underButton.includes("6 minutes"));
+  });
+
+  test("the form renders the notice ahead of the time estimate", () => {
+    const src = fs.readFileSync(path.join(process.cwd(), "components/landing/repo-form.tsx"), "utf8");
+    assert.ok(src.indexOf("copy.landing.publicOnly") > 0);
+    assert.ok(src.indexOf("copy.landing.publicOnly") < src.indexOf("copy.landing.underButton"));
+  });
+});
